@@ -47,7 +47,7 @@ fn missing_arguments_print_usage() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert_eq!(
         stderr,
-        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n       pare detect <image> --external <detector.json>\n       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n       pare tune <folder> --external <detector.json> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n"
+        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> --external <detector.json>\n       pare tune <folder> --external <detector.json> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n"
     );
 }
 
@@ -174,63 +174,52 @@ fn sweep_bad_list_is_an_error() {
     );
 }
 
-#[cfg(not(feature = "detect"))]
 #[test]
-fn detect_without_feature_is_an_error() {
-    let (path, _) = write_png("cli_detect_no_feature.png");
-    let path = path.to_str().expect("path is not UTF-8");
-
-    let output = run(&["detect", path, "model.onnx"]);
-
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
-    assert_eq!(
-        stderr,
-        "error: this pare was built without the \"detect\" feature; \
-         build it with: cargo build --release --features detect\n"
-    );
-}
-
-#[cfg(feature = "detect")]
-#[test]
-fn detect_missing_model_is_an_error() {
-    let (path, _) = write_png("cli_detect_missing_model.png");
-    let path = path.to_str().expect("path is not UTF-8");
-
-    let output = run(&["detect", path, "does-not-exist.onnx"]);
-
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
-    assert!(
-        stderr.starts_with("error: could not load model does-not-exist.onnx: "),
-        "{stderr}"
-    );
-}
-
-#[cfg(not(feature = "detect"))]
-#[test]
-fn tune_without_feature_is_an_error() {
-    let dir = empty_dir("cli_tune_no_feature");
+fn old_model_forms_point_to_pare_yolox() {
+    let dir = empty_dir("cli_old_forms");
     let dir_arg = dir.to_str().expect("path is not UTF-8");
+    let cases: [&[&str]; 3] = [
+        &["detect", "a.png", "model.onnx"],
+        &["tune", dir_arg, "model.onnx", "320", "50", "0.05"],
+        &[
+            "tune",
+            dir_arg,
+            "model.onnx",
+            "320",
+            "50",
+            "0.05",
+            "--per-image",
+            "x.csv",
+        ],
+    ];
+    for args in cases {
+        let output = run(args);
 
-    let output = run(&["tune", dir_arg, "model.onnx", "320", "50", "0.05"]);
-
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
-    assert!(
-        stderr.starts_with("error: this pare was built without the \"detect\" feature"),
-        "{stderr}"
-    );
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+        assert_eq!(
+            stderr,
+            "error: pare runs models only through --external; for YOLOX use pare-yolox (see README)\n",
+            "{args:?}"
+        );
+    }
 }
 
-#[cfg(feature = "detect")]
 #[test]
 fn tune_bad_max_drop_is_an_error() {
     let dir = empty_dir("cli_tune_bad_max_drop");
     let dir_arg = dir.to_str().expect("path is not UTF-8");
 
     for max_drop in ["1.5", "-0.1", "abc", "NaN"] {
-        let output = run(&["tune", dir_arg, "model.onnx", "320", "50", max_drop]);
+        let output = run(&[
+            "tune",
+            dir_arg,
+            "--external",
+            "d.json",
+            "320",
+            "50",
+            max_drop,
+        ]);
 
         assert_eq!(output.status.code(), Some(1), "max_drop {max_drop}");
         let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
@@ -243,13 +232,20 @@ fn tune_bad_max_drop_is_an_error() {
     }
 }
 
-#[cfg(feature = "detect")]
 #[test]
 fn tune_bad_list_is_an_error() {
     let dir = empty_dir("cli_tune_bad_list");
     let dir_arg = dir.to_str().expect("path is not UTF-8");
 
-    let output = run(&["tune", dir_arg, "model.onnx", "320,x", "50", "0.05"]);
+    let output = run(&[
+        "tune",
+        dir_arg,
+        "--external",
+        "d.json",
+        "320,x",
+        "50",
+        "0.05",
+    ]);
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
@@ -259,18 +255,25 @@ fn tune_bad_list_is_an_error() {
     );
 }
 
-#[cfg(feature = "detect")]
 #[test]
-fn tune_missing_model_is_an_error() {
-    let dir = empty_dir("cli_tune_missing_model");
+fn tune_missing_config_is_an_error() {
+    let dir = empty_dir("cli_tune_missing_config");
     let dir_arg = dir.to_str().expect("path is not UTF-8");
 
-    let output = run(&["tune", dir_arg, "does-not-exist.onnx", "320", "50", "0.05"]);
+    let output = run(&[
+        "tune",
+        dir_arg,
+        "--external",
+        "does-not-exist.json",
+        "320",
+        "50",
+        "0.05",
+    ]);
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert!(
-        stderr.starts_with("error: could not load model does-not-exist.onnx: "),
+        stderr.starts_with("error: could not read does-not-exist.json: "),
         "{stderr}"
     );
 }
@@ -303,7 +306,6 @@ fn tune_per_image_without_path_or_with_unknown_flag_prints_usage() {
     }
 }
 
-#[cfg(feature = "detect")]
 #[test]
 fn tune_unwritable_per_image_file_is_an_error() {
     let dir = empty_dir("cli_tune_unwritable");
@@ -311,11 +313,12 @@ fn tune_unwritable_per_image_file_is_an_error() {
     let bad = dir.join("no-such-folder").join("out.csv");
     let bad = bad.to_str().expect("path is not UTF-8");
 
-    // The file is created before the model is loaded, so no model is needed.
+    // The file is created before the detector starts, so no detector is needed.
     let output = run(&[
         "tune",
         dir_arg,
-        "m.onnx",
+        "--external",
+        "d.json",
         "320",
         "50",
         "0.05",

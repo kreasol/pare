@@ -66,33 +66,49 @@ Known limits:
 - Alpha is dropped without blending.
 - EXIF orientation is not applied.
 
-### Detect objects
+### Detect objects with YOLOX (`pare-yolox`)
+
+pare runs every detector through `--external` (see "Use your own
+detector" below). For YOLOX, this package has a second program,
+`pare-yolox`, that runs a YOLOX ONNX model and speaks that protocol.
 
 ```sh
-pare detect <image> <model.onnx>
+pare detect <image> --external yolox.json
 ```
 
-Runs a YOLOX object detector on one image with ONNX Runtime and prints
-CSV: one line per object with class name, score and box (`x`, `y`,
-`width`, `height`, left-top corner, in pixels of the original image).
-Objects are sorted by score, highest first.
+with `yolox.json`:
+
+```json
+{"command": ["pare-yolox", "yolox_nano.onnx"]}
+```
+
+It prints CSV: one line per object with class name, score and box (`x`,
+`y`, `width`, `height`, left-top corner, in pixels of the original
+image). Objects are sorted by score, highest first.
 
 Use case today: list the COCO objects in a photo, for example to count
 chairs or beds. Planned, not working yet: check what a detector still
 finds after the image was compressed with pare.
 
-Detection is behind the cargo feature `detect`:
+`pare-yolox` is built only with the cargo feature `detect`:
 
 ```sh
-cargo build --release --features detect
+cargo build --release --features detect     # builds pare and pare-yolox
+cargo install --path . --features detect    # installs both
+cargo install --path .                      # installs only pare
 ```
 
 - This needs a C compiler. The first build downloads ONNX Runtime 1.31
   (about 10 MB, MIT license) from `cdn.pyke.io`. The `ort` crate checks
   its sha256 and caches it in `~/.cache/ort.pyke.io`. Tested only on
   Linux x86_64.
-- Without the feature nothing is downloaded, and `pare detect` says how
-  to build it.
+- `pare` itself never needs ONNX Runtime.
+- **Finding `pare-yolox`:** a bare `"pare-yolox"` in `command` is looked
+  up on `PATH` only (for example after `cargo install`). A copy next to
+  the config file needs `"./pare-yolox"`. An absolute path also works.
+- The old form `pare detect <image> <model.onnx>` now stops with: `pare
+  runs models only through --external; for YOLOX use pare-yolox (see
+  README)`.
 
 Get a model from the official YOLOX release 0.1.1rc0 (Apache-2.0):
 
@@ -105,7 +121,7 @@ expect input normalized with mean and std, which pare does not do.
 Example (real run with `yolox_nano.onnx`):
 
 ```text
-$ pare detect 000000001993.jpg yolox_nano.onnx
+$ pare detect 000000001993.jpg --external yolox.json
 class,score,x,y,width,height
 bed,0.888,258.2,192.6,359.9,223.0
 chair,0.819,115.7,247.1,111.4,147.6
@@ -122,10 +138,12 @@ AMD Ryzen 5 6600H, CPU only.
 | `yolox_nano.onnx` | 10 / 11 / 10 | 27 / 18 / 43 | 68 ms |
 | `yolox_tiny.onnx` | 15 / 6 / 5 | 34 / 13 / 36 | 113 ms |
 
-Time per image is the whole `pare detect` process, including loading
-the model. To repeat it, download each image from
+These numbers were measured when YOLOX still ran inside `pare`; a check
+on the same 12 images gave identical `tune` results through `pare-yolox`
+(both models). Time per image is the whole `pare detect` process,
+including loading the model. To repeat it, download each image from
 `http://images.cocodataset.org/val2017/<file>` and run `pare detect` on
-it. The 12 files: 000000027620, 000000030213, 000000010707,
+it with `--external`. The 12 files: 000000027620, 000000030213, 000000010707,
 000000023899, 000000031735, 000000221502, 000000001993, 000000010092,
 000000038070, 000000055002, 000000040757, 000000056288 (all `.jpg`,
 licensed CC BY 2.0 or CC BY-SA 2.0).
@@ -145,7 +163,7 @@ Known limits:
 - EXIF orientation is not applied.
 - pare does not write an image with the boxes.
 - An image file named `detect` cannot be used with the single-image
-  command: `pare detect 640 80` is read as the detect command. Use
+  command: `pare detect 640 80` is read as the old detect form. Use
   `./detect`.
 
 ### Use your own detector
@@ -277,10 +295,11 @@ download weights.
 ### Find the cheapest setting
 
 ```sh
-pare tune <folder> <model.onnx> <widths> <qualities> <max_drop>
+pare tune <folder> --external <detector.json> <widths> <qualities> <max_drop>
 ```
 
-Needs the `detect` feature (see above). For every image in the folder,
+Works with any detector through `--external`, for example `pare-yolox`
+(see above). For every image in the folder,
 pare first detects objects on the original: that is the reference. Then,
 for every width and JPEG quality, it compresses each image, decodes the
 JPEG, detects again and matches the result against the reference (same
@@ -292,7 +311,7 @@ total bytes whose drop is at most `max_drop` (a number from 0 to 1).
   `width,quality,images_capped,total_bytes,tp,fp,fn,f1,drop`.
 - stderr: skipped files, a self-check, and the chosen setting, or
   `chosen: none` if no setting is good enough.
-- The model is loaded once.
+- The detector is started once, so the model is loaded once.
 - A width larger than an image is capped to the image width
   (`images_capped` counts this), so every setting uses the same images.
 - Self-check: before the settings, pare detects on the originals a
@@ -302,10 +321,12 @@ Use case: decide how much to shrink camera images before sending them to
 a detector, when you can accept a small change in what it finds.
 
 Example (real run on the 12 COCO images of the smoke test above, with
-`yolox_tiny.onnx`, release build, AMD Ryzen 5 6600H, about 12 s):
+`yolox_tiny.onnx` through `pare-yolox` (`yolox_tiny.json`:
+`{"command": ["pare-yolox", "yolox_tiny.onnx"]}`), release build, AMD
+Ryzen 5 6600H, about 13 s):
 
 ```text
-$ pare tune images yolox_tiny.onnx 640,416,320,256,208,160,128 90,75,50,30,10 0.05
+$ pare tune images --external yolox_tiny.json 640,416,320,256,208,160,128 90,75,50,30,10 0.05
 width,quality,images_capped,total_bytes,tp,fp,fn,f1,drop
 128,10,0,17495,0,0,47,0.0000,1.0000
 ...
@@ -316,6 +337,7 @@ width,quality,images_capped,total_bytes,tp,fp,fn,f1,drop
 640,75,3,632393,45,4,2,0.9375,0.0625
 640,90,3,1170804,45,2,2,0.9574,0.0426
 (stderr)
+detector: yolox yolox_tiny.onnx
 images: 12, original total bytes: 1751111, reference objects: 47
 self-check: original vs original f1 1.000
 chosen: width 640, quality 90, total_bytes 1170804, f1 0.9574, drop 0.0426
@@ -328,7 +350,7 @@ Add `--per-image <file.csv>` at the end to also write one row per image
 and setting to a file. The normal output does not change.
 
 ```text
-$ pare tune images yolox_tiny.onnx 640,416,320,256,208,160,128 90,75,50,30,10 0.05 --per-image per_image.csv
+$ pare tune images --external yolox_tiny.json 640,416,320,256,208,160,128 90,75,50,30,10 0.05 --per-image per_image.csv
 $ grep -E '^(image|000000001993.jpg,640,(50|90)),' per_image.csv
 image,width,quality,bytes,tp,fp,fn
 000000001993.jpg,640,50,33608,3,0,0

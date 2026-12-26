@@ -6,19 +6,17 @@ use std::process::ExitCode;
 use std::str::FromStr;
 
 use pare::detect::{Detect, Frame, FrameFile};
+use pare::external::{Config, ExternalDetector};
 
 const USAGE: &str = "usage: pare <image> <width> <quality>
        pare sweep <folder> <widths> <qualities>
-       pare detect <image> <model.onnx>
        pare detect <image> --external <detector.json>
-       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop> [--per-image <file.csv>]
        pare tune <folder> --external <detector.json> <widths> <qualities> <max_drop> [--per-image <file.csv>]";
 
-/// Which detector to use: a YOLOX ONNX model or an external program.
-enum Backend<'a> {
-    Model(&'a str),
-    External(&'a str),
-}
+/// The answer to the old forms `pare detect <image> <model.onnx>` and
+/// `pare tune <folder> <model.onnx> ...`.
+const NO_NATIVE_MODELS: &str =
+    "pare runs models only through --external; for YOLOX use pare-yolox (see README)";
 
 fn main() -> ExitCode {
     match run() {
@@ -37,14 +35,12 @@ fn run() -> Result<(), String> {
             run_sweep(folder, widths, qualities)
         }
         [command, image, flag, config] if command == "detect" && flag == "--external" => {
-            run_detect(image, Backend::External(config))
+            run_detect(image, config)
         }
-        [command, image, model] if command == "detect" => run_detect(image, Backend::Model(model)),
         [command, folder, flag, config, widths, qualities, max_drop]
             if command == "tune" && flag == "--external" =>
         {
-            let backend = Backend::External(config);
-            run_tune(folder, backend, widths, qualities, max_drop, None)
+            run_tune(folder, config, widths, qualities, max_drop, None)
         }
         [
             command,
@@ -57,43 +53,13 @@ fn run() -> Result<(), String> {
             image_flag,
             per_image,
         ] if command == "tune" && flag == "--external" && image_flag == "--per-image" => {
-            let backend = Backend::External(config);
-            run_tune(
-                folder,
-                backend,
-                widths,
-                qualities,
-                max_drop,
-                Some(per_image),
-            )
+            run_tune(folder, config, widths, qualities, max_drop, Some(per_image))
         }
-        [command, folder, model, widths, qualities, max_drop] if command == "tune" => run_tune(
-            folder,
-            Backend::Model(model),
-            widths,
-            qualities,
-            max_drop,
-            None,
-        ),
-        [
-            command,
-            folder,
-            model,
-            widths,
-            qualities,
-            max_drop,
-            flag,
-            per_image,
-        ] if command == "tune" && flag == "--per-image" => {
-            let backend = Backend::Model(model);
-            run_tune(
-                folder,
-                backend,
-                widths,
-                qualities,
-                max_drop,
-                Some(per_image),
-            )
+        // The old forms with a model file.
+        [command, _, _] if command == "detect" => Err(NO_NATIVE_MODELS.to_string()),
+        [command, _, _, _, _, _] if command == "tune" => Err(NO_NATIVE_MODELS.to_string()),
+        [command, _, _, _, _, _, flag, _] if command == "tune" && flag == "--per-image" => {
+            Err(NO_NATIVE_MODELS.to_string())
         }
         [path, width, quality] => run_single(path, width, quality),
         _ => Err(USAGE.to_string()),
@@ -151,41 +117,20 @@ fn parse_list<T: FromStr>(text: &str, name: &str) -> Result<Vec<T>, String> {
         .collect()
 }
 
-/// Loads the detector. The external detector is started here; it is
-/// stopped when the returned box is dropped, on every exit path.
-fn load_detector(backend: Backend) -> Result<Box<dyn Detect>, String> {
-    match backend {
-        Backend::Model(model) => load_model(model),
-        Backend::External(config) => {
-            let loaded =
-                pare::external::Config::load(Path::new(config)).map_err(|err| err.to_string())?;
-            let detector =
-                pare::external::ExternalDetector::start(&loaded).map_err(|err| err.to_string())?;
-            if let Some(name) = &detector.name {
-                eprintln!("detector: {name}");
-            }
-            Ok(Box::new(detector))
-        }
+/// Starts the external detector. It is stopped when the returned value is
+/// dropped, on every exit path.
+fn start_detector(config: &str) -> Result<ExternalDetector, String> {
+    let loaded = Config::load(Path::new(config)).map_err(|err| err.to_string())?;
+    let detector = ExternalDetector::start(&loaded).map_err(|err| err.to_string())?;
+    if let Some(name) = &detector.name {
+        eprintln!("detector: {name}");
     }
+    Ok(detector)
 }
 
-#[cfg(feature = "detect")]
-fn load_model(model: &str) -> Result<Box<dyn Detect>, String> {
-    let detector = pare::detect::Detector::new(Path::new(model))
-        .map_err(|err| format!("could not load model {model}: {err}"))?;
-    Ok(Box::new(detector))
-}
-
-#[cfg(not(feature = "detect"))]
-fn load_model(_model: &str) -> Result<Box<dyn Detect>, String> {
-    Err("this pare was built without the \"detect\" feature; \
-         build it with: cargo build --release --features detect"
-        .to_string())
-}
-
-fn run_detect(image: &str, backend: Backend) -> Result<(), String> {
+fn run_detect(image: &str, config: &str) -> Result<(), String> {
     let img = image::open(image).map_err(|err| format!("could not open {image}: {err}"))?;
-    let mut detector = load_detector(backend)?;
+    let mut detector = start_detector(config)?;
     let frame = Frame {
         image: &img,
         file: FrameFile::Path(Path::new(image)),
@@ -201,7 +146,7 @@ fn run_detect(image: &str, backend: Backend) -> Result<(), String> {
 
 fn run_tune(
     folder: &str,
-    backend: Backend,
+    config: &str,
     widths: &str,
     qualities: &str,
     max_drop: &str,
@@ -225,11 +170,13 @@ fn run_tune(
         None => None,
     };
 
-    let mut detector = load_detector(backend)?;
-    let tune = pare::tune::tune(Path::new(folder), detector.as_mut(), &widths, &qualities)
-        .map_err(|err| match err {
-            pare::Error::Io(err) => format!("could not read folder {folder}: {err}"),
-            err => err.to_string(),
+    let mut detector = start_detector(config)?;
+    let tune =
+        pare::tune::tune(Path::new(folder), &mut detector, &widths, &qualities).map_err(|err| {
+            match err {
+                pare::Error::Io(err) => format!("could not read folder {folder}: {err}"),
+                err => err.to_string(),
+            }
         })?;
 
     for skip in &tune.skipped {
