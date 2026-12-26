@@ -148,6 +148,105 @@ Known limits:
   command: `pare detect 640 80` is read as the detect command. Use
   `./detect`.
 
+### Use your own detector
+
+`pare detect` and `pare tune` can use any box detector that runs as a
+separate program. Give pare a config file instead of a model:
+
+```sh
+pare detect <image> --external <detector.json>
+pare tune <folder> --external <detector.json> <widths> <qualities> <max_drop> [--per-image <file.csv>]
+```
+
+This works in the default build (no `detect` feature, no ONNX Runtime).
+The output is the same as with a YOLOX model.
+
+**Config file** (`detector.json`):
+
+```json
+{
+  "command": ["python3", "ssdlite_adapter.py", "--weights", "ssdlite.pth"],
+  "startup_timeout_s": 120,
+  "timeout_s": 30
+}
+```
+
+- `command` (required): the program and its arguments, as a list. pare
+  starts it directly, without a shell.
+- The program runs with the folder of `detector.json` as its working
+  directory. A program path with a folder in it (`./adapter`,
+  `bin/adapter`) is relative to that folder; a bare name (`python3`) is
+  looked up on `PATH`.
+- `startup_timeout_s` (default 120): time to load the model and print the
+  ready line. `timeout_s` (default 30): time for one image.
+- Other keys are an error.
+
+**Protocol (version 1).** One JSON object per line, UTF-8. Your program
+reads requests on stdin and writes replies on stdout. **stdout is for
+JSON only; write all logs to stderr** (pare shows stderr as it comes).
+
+1. When the model is loaded, print a ready line:
+   `{"protocol": 1, "ready": true, "name": "my-detector"}` (`name` is
+   optional).
+2. For each request `{"id": 7, "image": "/abs/path/file.jpg"}`, read the
+   image file and print one reply with the same `id`:
+
+   ```json
+   {"id": 7, "width": 640, "height": 480,
+    "detections": [{"class": "chair", "score": 0.87, "x": 12.5, "y": 30.0, "width": 100.0, "height": 80.0}]}
+   ```
+
+   or, if this image cannot be handled: `{"id": 7, "error": "message"}`.
+3. When pare closes stdin, exit. pare waits 5 s, then stops the program.
+
+Requests come one at a time; answer each before the next arrives.
+
+- **Coordinates:** pixels of the image file exactly as stored (do **not**
+  rotate by EXIF), origin at the top-left, x to the right, y down. `x`,
+  `y` are the left and top edge; `width`, `height` the box size. The same
+  as pare's CSV output.
+- `width`, `height` in the reply: the size of the image you read. pare
+  checks it against the file it sent.
+- `class`: any name. `score`: a number from 0 to 1.
+- pare applies **no** score threshold and **no** NMS to your detections:
+  send your final detections. Boxes outside the image are clipped.
+- Extra keys in a reply are ignored.
+
+pare starts the program **once** and sends all images to it, so the model
+loads once. In `tune`, the originals are sent by their own path; each
+compressed version is written to a temporary folder (in the system temp
+folder) and sent by that path.
+
+**Errors** (pare stops with exit code 1 and stops the program): the
+program cannot start, no ready line in time, bad JSON, a missing or wrong
+field, a wrong `id`, a wrong image size, an `error` reply, no reply in
+time, or the program exits.
+
+**Example adapter:** `examples/adapters/ssdlite_adapter.py` wraps
+torchvision's SSDlite320-MobileNetV3-Large. It needs Python 3, `torch` and
+`torchvision`, and a local weights file
+(`ssdlite320_mobilenet_v3_large_coco-a79551df.pth`, 14 MB, from
+`https://download.pytorch.org/models/`; torchvision code BSD-3, weights
+trained on COCO). It never downloads: `--weights` must be a local file.
+`--score-threshold` defaults to 0.3.
+
+**What "any detector" does not cover:**
+
+- Only boxes: no masks, keypoints, tracking, video or classification-only
+  models.
+- Class names are compared as given; there is no mapping between class
+  lists of different models.
+- No batching and no parallel requests: one image at a time.
+- The detector must read image files from disk. `tune` writes each
+  compressed image to a temporary file, so disk time is part of the run.
+- Paths that are not valid UTF-8 are not supported.
+- `tune` needs a **deterministic** detector: the same file must give the
+  same detections every time. pare checks this with a self-check on the
+  originals and stops if it fails.
+- Pressing Ctrl-C can leave the temporary folder (`pare-<number>-...` in
+  the system temp folder) behind; delete it by hand.
+- pare runs the command you give, with your user rights.
+
 ### Find the cheapest setting
 
 ```sh
