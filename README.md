@@ -172,24 +172,38 @@ The output is the same as with a YOLOX model.
 ```
 
 - `command` (required): the program and its arguments, as a list. pare
-  starts it directly, without a shell.
+  starts it directly, without a shell. An absolute path works too, for
+  example the `python` of a virtual environment.
 - The program runs with the folder of `detector.json` as its working
-  directory. A program path with a folder in it (`./adapter`,
-  `bin/adapter`) is relative to that folder; a bare name (`python3`) is
-  looked up on `PATH`.
+  directory, so relative paths in the arguments (like `ssdlite.pth`) are
+  relative to that folder. A program path with a folder in it
+  (`./adapter`, `bin/adapter`) is also relative to that folder; a bare
+  name (`python3`) is looked up on `PATH`.
 - `startup_timeout_s` (default 120): time to load the model and print the
-  ready line. `timeout_s` (default 30): time for one image.
+  ready line. `timeout_s` (default 30): time for each image, the first one
+  included; do any warm-up before you print the ready line.
 - Other keys are an error.
 
 **Protocol (version 1).** One JSON object per line, UTF-8. Your program
 reads requests on stdin and writes replies on stdout. **stdout is for
-JSON only; write all logs to stderr** (pare shows stderr as it comes).
+JSON only; write all logs to stderr.** pare passes your stderr through
+as it comes, mixed with its own messages.
+
+**Flush stdout after every line.** Many languages buffer stdout when it
+is a pipe (Python does: use `print(..., flush=True)`). Without a flush,
+pare waits and then stops with "did not send the ready line within ... s"
+or "did not answer image ... within ... s".
 
 1. When the model is loaded, print a ready line:
-   `{"protocol": 1, "ready": true, "name": "my-detector"}` (`name` is
-   optional).
+   `{"protocol": 1, "ready": true, "name": "my-detector"}`. `protocol`
+   (must be 1) and `ready` (must be `true`) are required; `name` is
+   optional, and pare prints it as `detector: <name>`. Key order and
+   spaces do not matter.
 2. For each request `{"id": 7, "image": "/abs/path/file.jpg"}`, read the
-   image file and print one reply with the same `id`:
+   image file and print one reply with the same `id`. Ids start at 1 and
+   count up. `image` is always an absolute path; requests have no other
+   keys. Images can be grayscale or color JPEG or PNG; convert them to
+   the format your model needs, but do not rotate them.
 
    ```json
    {"id": 7, "width": 640, "height": 480,
@@ -197,7 +211,10 @@ JSON only; write all logs to stderr** (pare shows stderr as it comes).
    ```
 
    or, if this image cannot be handled: `{"id": 7, "error": "message"}`.
+   An error reply **stops the whole run** (exit code 1); pare does not
+   skip the image.
 3. When pare closes stdin, exit. pare waits 5 s, then stops the program.
+   Your exit code is not checked at that point.
 
 Requests come one at a time; answer each before the next arrives.
 
@@ -207,28 +224,37 @@ Requests come one at a time; answer each before the next arrives.
   as pare's CSV output.
 - `width`, `height` in the reply: the size of the image you read. pare
   checks it against the file it sent.
-- `class`: any name. `score`: a number from 0 to 1.
+- `class`: any name. `score`: a number from 0 to 1. All box values are
+  numbers (whole numbers or decimals). Only left, top, width, height is
+  accepted, not two corners.
 - pare applies **no** score threshold and **no** NMS to your detections:
   send your final detections. Boxes outside the image are clipped.
 - Extra keys in a reply are ignored.
 
 pare starts the program **once** and sends all images to it, so the model
-loads once. In `tune`, the originals are sent by their own path; each
-compressed version is written to a temporary folder (in the system temp
-folder) and sent by that path.
+loads once. `tune` with N images and S settings sends N + N + N x S
+requests: the originals (their detections are the reference), the
+originals again (the self-check, which must give the same detections),
+then every compressed version. Originals are sent by their own path;
+each compressed version is written to a temporary folder (in the system
+temp folder) and sent by that path.
 
 **Errors** (pare stops with exit code 1 and stops the program): the
 program cannot start, no ready line in time, bad JSON, a missing or wrong
 field, a wrong `id`, a wrong image size, an `error` reply, no reply in
 time, or the program exits.
 
-**Example adapter:** `examples/adapters/ssdlite_adapter.py` wraps
-torchvision's SSDlite320-MobileNetV3-Large. It needs Python 3, `torch` and
-`torchvision`, and a local weights file
+**Example adapter:** `examples/adapters/ssdlite_adapter.py` in this
+repository wraps torchvision's SSDlite320-MobileNetV3-Large. It needs
+Python 3, `torch` and `torchvision`, and a local weights file
 (`ssdlite320_mobilenet_v3_large_coco-a79551df.pth`, 14 MB, from
 `https://download.pytorch.org/models/`; torchvision code BSD-3, weights
 trained on COCO). It never downloads: `--weights` must be a local file.
-`--score-threshold` defaults to 0.3.
+`--weights`, `--score-threshold` (default 0.3) and `--threads` are
+options of this script, not part of the protocol. If you write your own
+torchvision adapter, build the model with `weights=None,
+weights_backbone=None` and load your file; otherwise torchvision tries to
+download weights.
 
 **What "any detector" does not cover:**
 
@@ -242,7 +268,8 @@ trained on COCO). It never downloads: `--weights` must be a local file.
 - Paths that are not valid UTF-8 are not supported.
 - `tune` needs a **deterministic** detector: the same file must give the
   same detections every time. pare checks this with a self-check on the
-  originals and stops if it fails.
+  originals and stops if it fails. With PyTorch on CPU, a fixed number of
+  threads helps.
 - Pressing Ctrl-C can leave the temporary folder (`pare-<number>-...` in
   the system temp folder) behind; delete it by hand.
 - pare runs the command you give, with your user rights.
