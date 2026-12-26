@@ -157,7 +157,7 @@ fn decode_uses_the_grid_of_each_level() {
 
     let expected = vec![
         Detection {
-            class: "tv",
+            class: "tv".to_string(),
             score: 0.9,
             x: 32.0,
             y: 0.0,
@@ -165,7 +165,7 @@ fn decode_uses_the_grid_of_each_level() {
             height: 32.0,
         },
         Detection {
-            class: "chair",
+            class: "chair".to_string(),
             score: 0.5,
             x: 32.0,
             y: 16.0,
@@ -208,7 +208,10 @@ fn nms_keeps_the_better_of_two_overlapping_boxes() {
 
     let detections = decode(&output, SIZE, SIZE, 1.0, 1000, 1000).expect("decode failed");
 
-    let classes: Vec<(&str, f32)> = detections.iter().map(|d| (d.class, d.score)).collect();
+    let classes: Vec<(&str, f32)> = detections
+        .iter()
+        .map(|d| (d.class.as_str(), d.score))
+        .collect();
     assert_eq!(classes, [("tv", 0.8), ("chair", 0.5)]);
 }
 
@@ -247,7 +250,7 @@ fn wrong_output_length_is_an_error() {
 #[test]
 fn detection_csv_line() {
     let d = Detection {
-        class: "potted plant",
+        class: "potted plant".to_string(),
         score: 0.87654,
         x: 1.25,
         y: 2.0,

@@ -47,7 +47,7 @@ fn missing_arguments_print_usage() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert_eq!(
         stderr,
-        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n"
+        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n       pare detect <image> --external <detector.json>\n       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n       pare tune <folder> --external <detector.json> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n"
     );
 }
 

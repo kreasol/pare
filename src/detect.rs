@@ -8,10 +8,12 @@
 //! The parts here do not need ONNX Runtime, so they are always built and
 //! tested.
 
+use std::path::Path;
+
 use image::DynamicImage;
 use image::imageops::FilterType;
 
-use crate::Error;
+use crate::{Error, csv_field};
 
 /// The 80 COCO class names, in the order of the YOLOX model output.
 /// Copied from `yolox/data/datasets/coco_classes.py`.
@@ -115,10 +117,10 @@ const ROW_LEN: usize = 5 + COCO_CLASSES.len();
 /// The strides of the three YOLOX output levels.
 const STRIDES: [usize; 3] = [8, 16, 32];
 
-/// One detected object. The box is in pixels of the original image.
+/// One detected object. The box is in pixels of the image the detector got.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Detection {
-    pub class: &'static str,
+    pub class: String,
     pub score: f32,
     /// Left edge.
     pub x: f32,
@@ -136,9 +138,35 @@ impl Detection {
     pub fn to_csv(&self) -> String {
         format!(
             "{},{:.3},{:.1},{:.1},{:.1},{:.1}",
-            self.class, self.score, self.x, self.y, self.width, self.height
+            csv_field(&self.class),
+            self.score,
+            self.x,
+            self.y,
+            self.width,
+            self.height
         )
     }
+}
+
+/// What a detector gets for one image: the decoded image and its file.
+pub struct Frame<'a> {
+    pub image: &'a DynamicImage,
+    pub file: FrameFile<'a>,
+}
+
+/// Where the image of a [`Frame`] is stored.
+pub enum FrameFile<'a> {
+    /// A file on disk, for example the original image.
+    Path(&'a Path),
+    /// JPEG bytes in memory, for example a compressed setting in tune.
+    Jpeg(&'a [u8]),
+}
+
+/// A box detector: the YOLOX ONNX [`Detector`] (with the `detect` feature)
+/// or an external program ([`crate::external::ExternalDetector`]).
+pub trait Detect {
+    /// Finds objects in the frame. Boxes are in pixels of `frame.image`.
+    fn detect(&mut self, frame: &Frame) -> Result<Vec<Detection>, Error>;
 }
 
 /// Turns an image into the model input, like YOLOX `preproc`.
@@ -260,7 +288,7 @@ pub fn decode(
             let (x1, x2) = (c.x1.clamp(0.0, max_x), c.x2.clamp(0.0, max_x));
             let (y1, y2) = (c.y1.clamp(0.0, max_y), c.y2.clamp(0.0, max_y));
             Detection {
-                class: COCO_CLASSES[c.class],
+                class: COCO_CLASSES[c.class].to_string(),
                 score: c.score,
                 x: x1,
                 y: y1,
@@ -339,7 +367,7 @@ impl Detector {
     }
 
     /// Finds objects in `img`. See [`letterbox`] and [`decode`] for the steps.
-    pub fn detect(&mut self, img: &DynamicImage) -> Result<Vec<Detection>, Error> {
+    pub fn detect_image(&mut self, img: &DynamicImage) -> Result<Vec<Detection>, Error> {
         let (input, ratio) = letterbox(img, self.width, self.height);
         let shape = [1, 3, self.height as usize, self.width as usize];
         let tensor = ort::value::Tensor::from_array((shape, input)).map_err(Error::Ort)?;
@@ -353,5 +381,12 @@ impl Detector {
             img.width(),
             img.height(),
         )
+    }
+}
+
+#[cfg(feature = "detect")]
+impl Detect for Detector {
+    fn detect(&mut self, frame: &Frame) -> Result<Vec<Detection>, Error> {
+        self.detect_image(frame.image)
     }
 }

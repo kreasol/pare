@@ -225,18 +225,16 @@ pub fn add_up(
     result
 }
 
-#[cfg(feature = "detect")]
-pub use with_model::{Tune, tune};
+pub use with_detector::{Tune, tune};
 
-#[cfg(feature = "detect")]
-mod with_model {
+mod with_detector {
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use image::{DynamicImage, ImageFormat};
 
     use super::{ImageResult, Score, SettingResult, add_up, capped_width, scale, score};
-    use crate::detect::{Detection, Detector};
+    use crate::detect::{Detect, Detection, Frame, FrameFile};
     use crate::{Error, Skip, check_lists, compress, list_files};
 
     /// The result of [`tune`].
@@ -263,6 +261,7 @@ mod with_model {
 
     struct Image {
         file: String,
+        path: PathBuf,
         img: DynamicImage,
         reference: Vec<Detection>,
     }
@@ -276,7 +275,7 @@ mod with_model {
     /// matching.
     pub fn tune(
         folder: &Path,
-        detector: &mut Detector,
+        detector: &mut dyn Detect,
         widths: &[u32],
         qualities: &[u8],
     ) -> Result<Tune, Error> {
@@ -299,9 +298,13 @@ mod with_model {
             match decoded {
                 Ok((bytes, img)) => {
                     original_bytes += bytes;
-                    let reference = detector.detect(&img)?;
+                    let reference = detector.detect(&Frame {
+                        image: &img,
+                        file: FrameFile::Path(&path),
+                    })?;
                     images.push(Image {
                         file,
+                        path,
                         img,
                         reference,
                     });
@@ -313,7 +316,10 @@ mod with_model {
         // Detecting the originals again must give exactly the reference.
         let mut self_check = Score::default();
         for image in &images {
-            let again = detector.detect(&image.img)?;
+            let again = detector.detect(&Frame {
+                image: &image.img,
+                file: FrameFile::Path(&image.path),
+            })?;
             self_check.add(score(&image.reference, &again));
         }
         if self_check.f1() != 1.0 {
@@ -337,7 +343,10 @@ mod with_model {
                     let out = compress(&image.img, image_width, quality)?;
                     let small = image::load_from_memory_with_format(&out.jpeg, ImageFormat::Jpeg)
                         .map_err(Error::Image)?;
-                    let found = detector.detect(&small)?;
+                    let found = detector.detect(&Frame {
+                        image: &small,
+                        file: FrameFile::Jpeg(&out.jpeg),
+                    })?;
                     let sx = image.img.width() as f32 / out.width as f32;
                     let sy = image.img.height() as f32 / out.height as f32;
                     setting.push(ImageResult {

@@ -14,6 +14,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageError};
 
 pub mod detect;
+pub mod external;
 pub mod tune;
 
 /// The result of [`compress`].
@@ -44,6 +45,9 @@ pub enum Error {
     Io(io::Error),
     /// The model input or output does not have the expected shape.
     ModelOutput(String),
+    /// An external detector failed: it could not start, sent a bad
+    /// reply, timed out or exited. The text says what happened.
+    External(String),
     /// Detecting twice on the same image gave different results.
     NotDeterministic(String),
     /// ONNX Runtime failed. Needs the `detect` feature.
@@ -66,6 +70,7 @@ impl fmt::Display for Error {
             Error::EmptyList => write!(f, "widths and qualities must not be empty"),
             Error::Io(err) => write!(f, "{err}"),
             Error::ModelOutput(message) => write!(f, "unexpected model: {message}"),
+            Error::External(message) => write!(f, "{message}"),
             Error::NotDeterministic(message) => {
                 write!(f, "detection is not deterministic: {message}")
             }

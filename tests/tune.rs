@@ -6,7 +6,7 @@ use pare::tune::{ImageResult, Score, SettingResult, add_up, capped_width, choose
 
 fn det(class: &'static str, score: f32, x: f32, y: f32, width: f32, height: f32) -> Detection {
     Detection {
-        class,
+        class: class.to_string(),
         score,
         x,
         y,
