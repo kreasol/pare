@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -44,7 +45,10 @@ fn missing_arguments_print_usage() {
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
-    assert_eq!(stderr, "error: usage: pare <image> <width> <quality>\n");
+    assert_eq!(
+        stderr,
+        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n"
+    );
 }
 
 #[test]
@@ -71,5 +75,101 @@ fn width_larger_than_original_is_an_error() {
     assert_eq!(
         stderr,
         "error: width 121 is larger than the original width 120\n"
+    );
+}
+
+/// An empty folder for one test, inside the cargo temp folder.
+fn empty_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).expect("could not remove the old test folder");
+    }
+    fs::create_dir_all(&dir).expect("could not create the test folder");
+    dir
+}
+
+#[test]
+fn sweep_prints_csv_and_skips() {
+    let dir = empty_dir("cli_sweep");
+    let img = DynamicImage::ImageRgb8(RgbImage::from_fn(120, 80, |x, y| {
+        Rgb([x as u8, y as u8, 128])
+    }));
+    img.save(dir.join("b.png")).expect("could not write b.png");
+    img.save(dir.join("a, \"x\".png"))
+        .expect("could not write a.png");
+    fs::write(dir.join("notes.txt"), "not an image").expect("could not write notes.txt");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    let output = run(&["sweep", dir_arg, "200,60", "50,90"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("output is not UTF-8");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let bytes = fs::metadata(dir.join("b.png"))
+        .expect("could not read b.png")
+        .len();
+    let q50 = pare::compress(&img, 60, 50)
+        .expect("compress failed")
+        .jpeg
+        .len();
+    let q90 = pare::compress(&img, 60, 90)
+        .expect("compress failed")
+        .jpeg
+        .len();
+    let expected = [
+        pare::CSV_HEADER.to_string(),
+        format!("\"a, \"\"x\"\".png\",120,80,{bytes},60,40,50,{q50}"),
+        format!("\"a, \"\"x\"\".png\",120,80,{bytes},60,40,90,{q90}"),
+        format!("b.png,120,80,{bytes},60,40,50,{q50}"),
+        format!("b.png,120,80,{bytes},60,40,90,{q90}"),
+    ];
+    assert_eq!(lines.len(), expected.len(), "{stdout}");
+    assert_eq!(lines[0], expected[0]);
+    for (line, start) in lines.iter().zip(&expected).skip(1) {
+        // The last column is the time, which changes on every run.
+        let (rest, ms) = line.rsplit_once(',').expect("line has no comma");
+        assert_eq!(rest, start);
+        let ms: f64 = ms.parse().expect("time is not a number");
+        assert!(ms >= 0.0, "{line}");
+    }
+
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    let skips: Vec<&str> = stderr.lines().collect();
+    assert_eq!(skips.len(), 3, "{stderr}");
+    assert_eq!(
+        skips[0],
+        "skip a, \"x\".png: width 200 is larger than the original width 120"
+    );
+    assert_eq!(
+        skips[1],
+        "skip b.png: width 200 is larger than the original width 120"
+    );
+    assert!(skips[2].starts_with("skip notes.txt: "), "{stderr}");
+}
+
+#[test]
+fn sweep_missing_folder_is_an_error() {
+    let output = run(&["sweep", "does-not-exist", "60", "80"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with("error: could not read folder does-not-exist: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn sweep_bad_list_is_an_error() {
+    let dir = empty_dir("cli_sweep_bad_list");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    let output = run(&["sweep", dir_arg, "640,abc", "80"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with("error: width \"abc\" in \"640,abc\" is not a valid number\n"),
+        "{stderr}"
     );
 }
