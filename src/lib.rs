@@ -13,6 +13,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageError};
 
+pub mod detect;
+
 /// The result of [`compress`].
 #[derive(Debug)]
 pub struct Compressed {
@@ -39,6 +41,11 @@ pub enum Error {
     EmptyList,
     /// The folder for [`sweep`] could not be read.
     Io(io::Error),
+    /// The model input or output does not have the expected shape.
+    ModelOutput(String),
+    /// ONNX Runtime failed. Needs the `detect` feature.
+    #[cfg(feature = "detect")]
+    Ort(ort::Error),
 }
 
 impl fmt::Display for Error {
@@ -55,6 +62,9 @@ impl fmt::Display for Error {
             Error::Image(err) => write!(f, "image error: {err}"),
             Error::EmptyList => write!(f, "widths and qualities must not be empty"),
             Error::Io(err) => write!(f, "{err}"),
+            Error::ModelOutput(message) => write!(f, "unexpected model: {message}"),
+            #[cfg(feature = "detect")]
+            Error::Ort(err) => write!(f, "ONNX Runtime error: {err}"),
         }
     }
 }
@@ -64,6 +74,8 @@ impl std::error::Error for Error {
         match self {
             Error::Image(err) => Some(err),
             Error::Io(err) => Some(err),
+            #[cfg(feature = "detect")]
+            Error::Ort(err) => Some(err),
             _ => None,
         }
     }

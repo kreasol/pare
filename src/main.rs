@@ -4,7 +4,8 @@ use std::process::ExitCode;
 use std::str::FromStr;
 
 const USAGE: &str = "usage: pare <image> <width> <quality>
-       pare sweep <folder> <widths> <qualities>";
+       pare sweep <folder> <widths> <qualities>
+       pare detect <image> <model.onnx>";
 
 fn main() -> ExitCode {
     match run() {
@@ -22,6 +23,7 @@ fn run() -> Result<(), String> {
         [command, folder, widths, qualities] if command == "sweep" => {
             run_sweep(folder, widths, qualities)
         }
+        [command, image, model] if command == "detect" => run_detect(image, model),
         [path, width, quality] => run_single(path, width, quality),
         _ => Err(USAGE.to_string()),
     }
@@ -76,4 +78,25 @@ fn parse_list<T: FromStr>(text: &str, name: &str) -> Result<Vec<T>, String> {
                 .map_err(|_| format!("{name} {item:?} in {text:?} is not a valid number\n{USAGE}"))
         })
         .collect()
+}
+
+#[cfg(feature = "detect")]
+fn run_detect(image: &str, model: &str) -> Result<(), String> {
+    let img = image::open(image).map_err(|err| format!("could not open {image}: {err}"))?;
+    let mut detector = pare::detect::Detector::new(Path::new(model))
+        .map_err(|err| format!("could not load model {model}: {err}"))?;
+    let detections = detector.detect(&img).map_err(|err| err.to_string())?;
+
+    println!("{}", pare::detect::DETECTION_CSV_HEADER);
+    for detection in &detections {
+        println!("{}", detection.to_csv());
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "detect"))]
+fn run_detect(_image: &str, _model: &str) -> Result<(), String> {
+    Err("this pare was built without the \"detect\" feature; \
+         build it with: cargo build --release --features detect"
+        .to_string())
 }

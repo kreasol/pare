@@ -47,7 +47,7 @@ fn missing_arguments_print_usage() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert_eq!(
         stderr,
-        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n"
+        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n"
     );
 }
 
@@ -170,6 +170,39 @@ fn sweep_bad_list_is_an_error() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert!(
         stderr.starts_with("error: width \"abc\" in \"640,abc\" is not a valid number\n"),
+        "{stderr}"
+    );
+}
+
+#[cfg(not(feature = "detect"))]
+#[test]
+fn detect_without_feature_is_an_error() {
+    let (path, _) = write_png("cli_detect_no_feature.png");
+    let path = path.to_str().expect("path is not UTF-8");
+
+    let output = run(&["detect", path, "model.onnx"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert_eq!(
+        stderr,
+        "error: this pare was built without the \"detect\" feature; \
+         build it with: cargo build --release --features detect\n"
+    );
+}
+
+#[cfg(feature = "detect")]
+#[test]
+fn detect_missing_model_is_an_error() {
+    let (path, _) = write_png("cli_detect_missing_model.png");
+    let path = path.to_str().expect("path is not UTF-8");
+
+    let output = run(&["detect", path, "does-not-exist.onnx"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with("error: could not load model does-not-exist.onnx: "),
         "{stderr}"
     );
 }

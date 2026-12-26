@@ -5,5 +5,11 @@ edition = "2024"
 description = "Measure how compressing input images changes a model's results"
 license = "Apache-2.0"
 
+[features]
+# Object detection with ONNX Runtime. Off by default: the first build with
+# this feature downloads ONNX Runtime (about 10 MB).
+detect = ["dep:ort"]
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "download-binaries", "tls-rustls"] }
