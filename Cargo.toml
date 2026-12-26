@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["image", "jpeg", "compression", "object-detection", "cli"]
 categories = ["multimedia::images", "command-line-utilities"]
 # Only these files go into the crate package.
-include = ["src/**", "examples/**", "README.md", "LICENSE", "CHANGELOG.md"]
+include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [lib]
 name = "pare"
