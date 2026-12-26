@@ -47,7 +47,7 @@ fn missing_arguments_print_usage() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert_eq!(
         stderr,
-        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n"
+        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop>\n"
     );
 }
 
@@ -198,6 +198,74 @@ fn detect_missing_model_is_an_error() {
     let path = path.to_str().expect("path is not UTF-8");
 
     let output = run(&["detect", path, "does-not-exist.onnx"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with("error: could not load model does-not-exist.onnx: "),
+        "{stderr}"
+    );
+}
+
+#[cfg(not(feature = "detect"))]
+#[test]
+fn tune_without_feature_is_an_error() {
+    let dir = empty_dir("cli_tune_no_feature");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    let output = run(&["tune", dir_arg, "model.onnx", "320", "50", "0.05"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with("error: this pare was built without the \"detect\" feature"),
+        "{stderr}"
+    );
+}
+
+#[cfg(feature = "detect")]
+#[test]
+fn tune_bad_max_drop_is_an_error() {
+    let dir = empty_dir("cli_tune_bad_max_drop");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    for max_drop in ["1.5", "-0.1", "abc", "NaN"] {
+        let output = run(&["tune", dir_arg, "model.onnx", "320", "50", max_drop]);
+
+        assert_eq!(output.status.code(), Some(1), "max_drop {max_drop}");
+        let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+        assert!(
+            stderr.starts_with(&format!(
+                "error: max_drop \"{max_drop}\" is not a number from 0 to 1\n"
+            )),
+            "{stderr}"
+        );
+    }
+}
+
+#[cfg(feature = "detect")]
+#[test]
+fn tune_bad_list_is_an_error() {
+    let dir = empty_dir("cli_tune_bad_list");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    let output = run(&["tune", dir_arg, "model.onnx", "320,x", "50", "0.05"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with("error: width \"x\" in \"320,x\" is not a valid number\n"),
+        "{stderr}"
+    );
+}
+
+#[cfg(feature = "detect")]
+#[test]
+fn tune_missing_model_is_an_error() {
+    let dir = empty_dir("cli_tune_missing_model");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    let output = run(&["tune", dir_arg, "does-not-exist.onnx", "320", "50", "0.05"]);
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");

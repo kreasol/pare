@@ -6,7 +6,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use image::codecs::jpeg::JpegEncoder;
@@ -14,6 +14,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageError};
 
 pub mod detect;
+pub mod tune;
 
 /// The result of [`compress`].
 #[derive(Debug)]
@@ -43,6 +44,8 @@ pub enum Error {
     Io(io::Error),
     /// The model input or output does not have the expected shape.
     ModelOutput(String),
+    /// Detecting twice on the same image gave different results.
+    NotDeterministic(String),
     /// ONNX Runtime failed. Needs the `detect` feature.
     #[cfg(feature = "detect")]
     Ort(ort::Error),
@@ -63,6 +66,9 @@ impl fmt::Display for Error {
             Error::EmptyList => write!(f, "widths and qualities must not be empty"),
             Error::Io(err) => write!(f, "{err}"),
             Error::ModelOutput(message) => write!(f, "unexpected model: {message}"),
+            Error::NotDeterministic(message) => {
+                write!(f, "detection is not deterministic: {message}")
+            }
             #[cfg(feature = "detect")]
             Error::Ort(err) => write!(f, "ONNX Runtime error: {err}"),
         }
@@ -198,26 +204,8 @@ pub struct Sweep {
 /// is 0 or a quality is not in 1..=100. Also returns an error if the
 /// folder cannot be read.
 pub fn sweep(folder: &Path, widths: &[u32], qualities: &[u8]) -> Result<Sweep, Error> {
-    let widths = sorted_unique(widths);
-    let qualities = sorted_unique(qualities);
-    if widths.is_empty() || qualities.is_empty() {
-        return Err(Error::EmptyList);
-    }
-    if widths.contains(&0) {
-        return Err(Error::ZeroWidth);
-    }
-    if let Some(&quality) = qualities.iter().find(|q| !(1..=100).contains(*q)) {
-        return Err(Error::InvalidQuality(quality));
-    }
-
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(folder).map_err(Error::Io)? {
-        let path = entry.map_err(Error::Io)?.path();
-        if path.is_file() {
-            paths.push(path);
-        }
-    }
-    paths.sort();
+    let (widths, qualities) = check_lists(widths, qualities)?;
+    let paths = list_files(folder)?;
 
     let mut rows = Vec::new();
     let mut skipped = Vec::new();
@@ -286,6 +274,36 @@ pub fn sweep(folder: &Path, widths: &[u32], qualities: &[u8]) -> Result<Sweep, E
     }
 
     Ok(Sweep { rows, skipped })
+}
+
+/// Sorts the lists, removes duplicates and checks them: not empty, every
+/// width at least 1, every quality in 1..=100.
+pub(crate) fn check_lists(widths: &[u32], qualities: &[u8]) -> Result<(Vec<u32>, Vec<u8>), Error> {
+    let widths = sorted_unique(widths);
+    let qualities = sorted_unique(qualities);
+    if widths.is_empty() || qualities.is_empty() {
+        return Err(Error::EmptyList);
+    }
+    if widths.contains(&0) {
+        return Err(Error::ZeroWidth);
+    }
+    if let Some(&quality) = qualities.iter().find(|q| !(1..=100).contains(*q)) {
+        return Err(Error::InvalidQuality(quality));
+    }
+    Ok((widths, qualities))
+}
+
+/// The files directly in `folder`, sorted by path. Subfolders are ignored.
+pub(crate) fn list_files(folder: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(folder).map_err(Error::Io)? {
+        let path = entry.map_err(Error::Io)?.path();
+        if path.is_file() {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 fn sorted_unique<T: Ord + Copy>(list: &[T]) -> Vec<T> {
