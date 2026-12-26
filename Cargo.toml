@@ -1,6 +1,6 @@
 [package]
 name = "pare-image"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # The default build needs Rust 1.88 (image 0.25); the "detect" feature
 # needs Rust 1.92 (ort).
