@@ -4,6 +4,8 @@
 
 # pare
 
+**PARE: Performance-Aware Resource Economizer**
+
 pare will be a Rust library and command-line tool. It will measure how
 compressing input images changes a model's results.
 
