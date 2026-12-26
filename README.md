@@ -120,9 +120,12 @@ AMD Ryzen 5 6600H, CPU only.
 | `yolox_tiny.onnx` | 15 / 6 / 5 | 34 / 13 / 36 | 113 ms |
 
 Time per image is the whole `pare detect` process, including loading
-the model. To repeat it, download the image from
-`http://images.cocodataset.org/val2017/<file>` and run `pare detect`
-on it.
+the model. To repeat it, download each image from
+`http://images.cocodataset.org/val2017/<file>` and run `pare detect` on
+it. The 12 files: 000000027620, 000000030213, 000000010707,
+000000023899, 000000031735, 000000221502, 000000001993, 000000010092,
+000000038070, 000000055002, 000000040757, 000000056288 (all `.jpg`,
+licensed CC BY 2.0 or CC BY-SA 2.0).
 
 How it works: the image is scaled to the model input (416x416 for Nano
 and Tiny) and padded with gray, like the official YOLOX ONNX demo. A box
