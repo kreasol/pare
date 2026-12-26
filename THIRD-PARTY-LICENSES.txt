@@ -13,7 +13,7 @@ listed at the end.
 
 ================================================================================
 Apache License 2.0
-Used by: pare-image 0.1.0, ort-sys 2.0.0-rc.15, ort 2.0.0-rc.15, ureq-proto 0.7.2, zeroize 1.9.2
+Used by: pare-image 0.1.1, ort-sys 2.0.0-rc.15, ort 2.0.0-rc.15, ureq-proto 0.7.2, zeroize 1.9.2
 ================================================================================
 
 

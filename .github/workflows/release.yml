@@ -1,10 +1,14 @@
 name: Release
 
-# Runs when a version tag (v0.1.0, ...) is pushed. Builds the binaries and
+# Runs when a version tag (v0.1.1, ...) is pushed: builds the binaries and
 # puts them on a DRAFT GitHub release; the maintainer publishes it.
+# It can also be started by hand (workflow_dispatch) on any branch, to check
+# that all 4 builds work; then only the build artifacts are kept, and no
+# release is created.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -28,7 +32,7 @@ jobs:
             os: windows-2022
             yolox: false
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             yolox: false
     runs-on: ${{ matrix.os }}
     steps:
@@ -39,7 +43,7 @@ jobs:
         shell: bash
         run: |
           cargo build --release --locked
-          name="pare-image-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="pare-image-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}"
           mkdir "$name"
           if [ "$RUNNER_OS" = Windows ]; then cp target/release/pare.exe "$name/"; else cp target/release/pare "$name/"; fi
       - name: Build pare-yolox (detect feature)
@@ -47,11 +51,11 @@ jobs:
         shell: bash
         run: |
           cargo build --release --locked --features detect --bin pare-yolox
-          cp target/release/pare-yolox "pare-image-${GITHUB_REF_NAME}-${{ matrix.target }}/"
+          cp target/release/pare-yolox "pare-image-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}/"
       - name: Package
         shell: bash
         run: |
-          name="pare-image-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="pare-image-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}"
           cp README.md LICENSE CHANGELOG.md THIRD-PARTY-LICENSES.txt "$name/"
           if [ "$RUNNER_OS" = Windows ]; then
             7z a "$name.zip" "$name"
@@ -69,6 +73,8 @@ jobs:
   draft:
     name: draft release
     needs: build
+    # Only for a pushed tag, not for a run started by hand.
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
