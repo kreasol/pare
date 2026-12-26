@@ -5,6 +5,12 @@ edition = "2024"
 description = "Measure how compressing input images changes a model's results"
 license = "Apache-2.0"
 
+[[bin]]
+name = "pare-yolox"
+path = "src/bin/pare-yolox.rs"
+# Runs a YOLOX ONNX model as an external detector; needs ONNX Runtime.
+required-features = ["detect"]
+
 [features]
 # Object detection with ONNX Runtime. Off by default: the first build with
 # this feature downloads ONNX Runtime (about 10 MB).

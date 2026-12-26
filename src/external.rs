@@ -204,19 +204,51 @@ pub fn parse_reply(line: &str, id: u64, width: u32, height: u32) -> Result<Vec<D
             number("width")?,
             number("height")?,
         );
-        let (x1, x2) = (x.clamp(0.0, max_x), (x + w).clamp(0.0, max_x));
-        let (y1, y2) = (y.clamp(0.0, max_y), (y + h).clamp(0.0, max_y));
+        let (x, w) = clip(x, w, max_x);
+        let (y, h) = clip(y, h, max_y);
         detections.push(Detection {
             class: class.to_string(),
             score,
-            x: x1,
-            y: y1,
-            width: x2 - x1,
-            height: y2 - y1,
+            x,
+            y,
+            width: w,
+            height: h,
         });
     }
     detections.sort_by(|a, b| b.score.total_cmp(&a.score));
     Ok(detections)
+}
+
+/// One reply line for request `id` (the format [`parse_reply`] reads).
+///
+/// Box values are written at full precision: an `f32` written here and read
+/// back by `parse_reply` is exactly the same value.
+pub fn reply_json(id: u64, width: u32, height: u32, detections: &[Detection]) -> String {
+    let list: Vec<Value> = detections
+        .iter()
+        .map(|d| {
+            json!({
+                "class": d.class,
+                "score": f64::from(d.score),
+                "x": f64::from(d.x),
+                "y": f64::from(d.y),
+                "width": f64::from(d.width),
+                "height": f64::from(d.height),
+            })
+        })
+        .collect();
+    json!({ "id": id, "width": width, "height": height, "detections": list }).to_string()
+}
+
+/// Clips the range start..start+size to 0..max. A range that is already
+/// inside is returned unchanged, so its values keep every bit.
+fn clip(start: f32, size: f32, max: f32) -> (f32, f32) {
+    if start >= 0.0 && size >= 0.0 && start + size <= max {
+        return (start, size);
+    }
+    let low = start.clamp(0.0, max);
+    let high = (start + size).clamp(0.0, max);
+    (low, (high - low).max(0.0))
 }
 
 fn excerpt(line: &str) -> String {
