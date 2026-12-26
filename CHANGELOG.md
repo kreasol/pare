@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 - unreleased
+## 0.1.1 - 2026-12-26
 
 No code changes. Same features as 0.1.0.
 
