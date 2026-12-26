@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="pare logo" width="160">
+</p>
+
 # pare
 
 pare will be a Rust library and command-line tool. It will measure how
