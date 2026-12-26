@@ -11,7 +11,7 @@ compressing input images changes a model's results.
 
 pare can resize one image and encode it as JPEG. It prints the size of
 the result in bytes. It can also sweep a folder of images over many
-widths and qualities.
+widths and qualities, and run an object detector on one image.
 
 ```sh
 pare <image> <width> <quality>
@@ -23,11 +23,11 @@ pare <image> <width> <quality>
 - Resize filter: `Triangle` (bilinear). The filter changes the result.
 - Input formats: PNG and JPEG.
 
-Example:
+Example (real run, see the note on test images below):
 
 ```text
-$ pare photo.png 640 80
-photo.png: 1920x1080 -> 640x360, JPEG quality 80, 23456 bytes
+$ pare Felis_catus-cat_on_snow.jpg 640 75
+Felis_catus-cat_on_snow.jpg: 3000x2000 -> 640x427, JPEG quality 75, 37802 bytes
 ```
 
 ### Sweep a folder
@@ -40,12 +40,15 @@ Runs every width and quality on every image in the folder and prints CSV
 to stdout. Widths and qualities are comma-separated lists.
 
 ```text
-$ pare sweep images 1280,640 90,50
+$ pare sweep images 640 90,50
 file,original_width,original_height,original_bytes,width,height,quality,output_bytes,encode_ms
-photo.png,1920,1080,2345678,640,360,50,12345,4.210
-photo.png,1920,1080,2345678,640,360,90,34567,4.388
+Felis_catus-cat_on_snow.jpg,3000,2000,2125399,640,427,50,26177,32.552
+Felis_catus-cat_on_snow.jpg,3000,2000,2125399,640,427,90,65083,28.816
 ...
 ```
+
+The times come from one run on an AMD Ryzen 5 6600H, release build. They
+change from run to run.
 
 - Rows are sorted by file name, then width, then quality, all ascending.
 - `encode_ms` is the time of resize + encode in milliseconds. Reading and
@@ -60,6 +63,91 @@ Known limits:
 - Alpha is dropped without blending.
 - EXIF orientation is not applied.
 
+### Detect objects
+
+```sh
+pare detect <image> <model.onnx>
+```
+
+Runs a YOLOX object detector on one image with ONNX Runtime and prints
+CSV: one line per object with class name, score and box (`x`, `y`,
+`width`, `height`, left-top corner, in pixels of the original image).
+Objects are sorted by score, highest first.
+
+Use case today: list the COCO objects in a photo, for example to count
+chairs or beds. Planned, not working yet: check what a detector still
+finds after the image was compressed with pare.
+
+Detection is behind the cargo feature `detect`:
+
+```sh
+cargo build --release --features detect
+```
+
+- This needs a C compiler. The first build downloads ONNX Runtime 1.31
+  (about 10 MB, MIT license) from `cdn.pyke.io`. The `ort` crate checks
+  its sha256 and caches it in `~/.cache/ort.pyke.io`. Tested only on
+  Linux x86_64.
+- Without the feature nothing is downloaded, and `pare detect` says how
+  to build it.
+
+Get a model from the official YOLOX release 0.1.1rc0 (Apache-2.0):
+
+- `yolox_nano.onnx` (3.7 MB): https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx
+- `yolox_tiny.onnx` (20 MB): https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
+
+Use the 0.1.1rc0 files. The YOLOX README says the older 0.1.0 models
+expect input normalized with mean and std, which pare does not do.
+
+Example (real run with `yolox_nano.onnx`):
+
+```text
+$ pare detect 000000001993.jpg yolox_nano.onnx
+class,score,x,y,width,height
+bed,0.888,258.2,192.6,359.9,223.0
+chair,0.819,115.7,247.1,111.4,147.6
+dining table,0.656,0.0,244.8,155.0,169.9
+```
+
+Smoke test on 12 COCO val2017 images (2 each for chair, couch, potted
+plant, bed, toilet, tv). This is a check that detection works, not an
+accuracy measurement. Matching: same class, IoU >= 0.5. Release build,
+AMD Ryzen 5 6600H, CPU only.
+
+| Model | 6 classes TP / FP / FN | All 80 classes TP / FP / FN | Time per image |
+|---|---|---|---|
+| `yolox_nano.onnx` | 10 / 11 / 10 | 27 / 18 / 43 | 68 ms |
+| `yolox_tiny.onnx` | 15 / 6 / 5 | 34 / 13 / 36 | 113 ms |
+
+Time per image is the whole `pare detect` process, including loading
+the model. To repeat it, download the image from
+`http://images.cocodataset.org/val2017/<file>` and run `pare detect`
+on it.
+
+How it works: the image is scaled to the model input (416x416 for Nano
+and Tiny) and padded with gray, like the official YOLOX ONNX demo. A box
+is kept if its score is at least 0.3, and overlapping boxes are removed
+with non-maximum suppression at IoU 0.45.
+
+Known limits:
+
+- Only the 80 COCO classes.
+- The thresholds 0.3 and 0.45 are fixed.
+- CPU only.
+- Scores can differ a little from the Python YOLOX demo, because the
+  resize is not exactly the same as in OpenCV.
+- EXIF orientation is not applied.
+- pare does not write an image with the boxes.
+- An image file named `detect` cannot be used with the single-image
+  command: `pare detect 640 80` is read as the detect command. Use
+  `./detect`.
+
+Test images used in the examples:
+
+- `Felis_catus-cat_on_snow.jpg`: Von.grzanka, Wikimedia Commons,
+  CC BY-SA 3.0.
+- `000000001993.jpg`: COCO 2017 val, Flickr photo 3223600591, CC BY 2.0.
+
 ## Build and check
 
 ```sh
@@ -67,6 +155,8 @@ cargo run
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo clippy --all-targets --features detect -- -D warnings
+cargo test --features detect
 ```
 
 ## License
