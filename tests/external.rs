@@ -53,11 +53,14 @@ fn config(dir: &Path, mode: &str, extra: &str) -> PathBuf {
     path
 }
 
-/// Runs pare with TMPDIR set to `tmp`, so leftover temp folders can be seen.
+/// Runs pare with its temp folder set to `tmp` (TMPDIR on Unix, TMP and
+/// TEMP on Windows), so leftover temp folders can be seen.
 fn run(args: &[&str], tmp: &Path) -> Output {
     Command::new(pare_exe())
         .args(args)
         .env("TMPDIR", tmp)
+        .env("TMP", tmp)
+        .env("TEMP", tmp)
         .output()
         .expect("could not start pare")
 }
@@ -273,8 +276,10 @@ fn a_crash_is_an_error_with_the_exit_status() {
     let (code, err, _) = detect_with("crash-after:0", "", "ext_err_crash");
 
     assert_eq!(code, Some(1));
+    // Unix prints "exit status: 3", Windows "exit code: 3".
     assert!(
-        err.contains("error: detector exited (exit status: 3) while handling image 1"),
+        err.contains("error: detector exited (exit status: 3) while handling image 1")
+            || err.contains("error: detector exited (exit code: 3) while handling image 1"),
         "{err}"
     );
 }
@@ -414,6 +419,8 @@ fn a_relative_command_path_is_relative_to_the_config_file() {
             ])
             .current_dir(&elsewhere)
             .env("TMPDIR", &tmp)
+            .env("TMP", &tmp)
+            .env("TEMP", &tmp)
             .output()
             .expect("start pare");
         assert!(output.status.success(), "{program}: {}", stderr(&output));
@@ -423,7 +430,7 @@ fn a_relative_command_path_is_relative_to_the_config_file() {
 
 #[test]
 fn config_rules() {
-    let dir = Path::new("/configs");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let ok = Config::parse(
         r#"{"command": ["python3", "a.py", "--x"], "timeout_s": 2.5}"#,
         dir,
@@ -458,14 +465,13 @@ fn config_rules() {
 
 #[test]
 fn program_resolution() {
-    let dir = Path::new("/configs");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     assert_eq!(resolve_program("python3", dir), PathBuf::from("python3"));
     assert_eq!(resolve_program("bin/adapter", dir), dir.join("bin/adapter"));
     assert_eq!(resolve_program("./adapter", dir), dir.join("./adapter"));
-    assert_eq!(
-        resolve_program("/usr/bin/adapter", dir),
-        PathBuf::from("/usr/bin/adapter")
-    );
+    let absolute = dir.join("bin").join("adapter");
+    let absolute_text = absolute.to_str().expect("UTF-8 path");
+    assert_eq!(resolve_program(absolute_text, dir), absolute);
 }
 
 #[test]

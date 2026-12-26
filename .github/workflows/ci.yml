@@ -1,19 +1,59 @@
 name: CI
 
+# Every push (main, release/** and any other branch) and every pull request.
 on:
   push:
   pull_request:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    name: fmt, clippy, tests (Linux x86_64, both feature sets)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Check format
         run: cargo fmt --check
-      - name: Lint
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Test
-        run: cargo test
+      - name: Lint (default features)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Lint (detect feature)
+        run: cargo clippy --locked --all-targets --features detect -- -D warnings
+      - name: Test (default features)
+        run: cargo test --locked
+      - name: Test (detect feature)
+        run: cargo test --locked --features detect
+
+  msrv:
+    name: Rust 1.88 (default features)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust 1.88
+        run: rustup toolchain install 1.88 --profile minimal
+      - name: Build and test
+        run: cargo +1.88 test --locked
+
+  external:
+    name: --external with the fake detector (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-14, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test (default features; includes the external detector tests)
+        run: cargo test --locked
+
+  detect-arm:
+    name: detect feature (Linux aarch64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test (detect feature)
+        run: cargo test --locked --features detect

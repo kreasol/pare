@@ -346,7 +346,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pare"
+name = "pare-image"
 version = "0.1.0"
 dependencies = [
  "image",

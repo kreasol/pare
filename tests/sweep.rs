@@ -145,6 +145,13 @@ fn missing_folder_is_an_error() {
     assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
 }
 
+/// A file name with quotes and how CSV writes it. Windows does not allow `"`
+/// in file names, so there the name has no quotes.
+#[cfg(unix)]
+const QUOTED: (&str, &str) = ("say \"hi\".png", "\"say \"\"hi\"\".png\",20,10,");
+#[cfg(not(unix))]
+const QUOTED: (&str, &str) = ("say hi.png", "say hi.png,20,10,");
+
 #[test]
 fn csv_quotes_commas_and_quotes() {
     let dir = empty_dir("sweep_csv");
@@ -152,8 +159,8 @@ fn csv_quotes_commas_and_quotes() {
         .save(dir.join("x,y.png"))
         .expect("could not write x,y.png");
     gradient(20, 10)
-        .save(dir.join("say \"hi\".png"))
-        .expect("could not write say \"hi\".png");
+        .save(dir.join(QUOTED.0))
+        .expect("could not write the quoted name");
     gradient(20, 10)
         .save(dir.join("plain.png"))
         .expect("could not write plain.png");
@@ -164,11 +171,7 @@ fn csv_quotes_commas_and_quotes() {
     assert_eq!(lines.len(), 3);
     // Sorted by file name: "plain.png", "say \"hi\".png", "x,y.png".
     assert!(lines[0].starts_with("plain.png,20,10,"), "{}", lines[0]);
-    assert!(
-        lines[1].starts_with("\"say \"\"hi\"\".png\",20,10,"),
-        "{}",
-        lines[1]
-    );
+    assert!(lines[1].starts_with(QUOTED.1), "{}", lines[1]);
     assert!(lines[2].starts_with("\"x,y.png\",20,10,"), "{}", lines[2]);
 }
 

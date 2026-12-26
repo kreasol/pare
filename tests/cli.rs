@@ -88,6 +88,13 @@ fn empty_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// A file name with a comma and quotes, and how CSV writes it. Windows does
+/// not allow `"` in file names, so there it has only a comma.
+#[cfg(unix)]
+const ODD_NAME: (&str, &str) = ("a, \"x\".png", "\"a, \"\"x\"\".png\"");
+#[cfg(not(unix))]
+const ODD_NAME: (&str, &str) = ("a, x.png", "\"a, x.png\"");
+
 #[test]
 fn sweep_prints_csv_and_skips() {
     let dir = empty_dir("cli_sweep");
@@ -95,8 +102,8 @@ fn sweep_prints_csv_and_skips() {
         Rgb([x as u8, y as u8, 128])
     }));
     img.save(dir.join("b.png")).expect("could not write b.png");
-    img.save(dir.join("a, \"x\".png"))
-        .expect("could not write a.png");
+    img.save(dir.join(ODD_NAME.0))
+        .expect("could not write the odd name");
     fs::write(dir.join("notes.txt"), "not an image").expect("could not write notes.txt");
     let dir_arg = dir.to_str().expect("path is not UTF-8");
 
@@ -118,8 +125,8 @@ fn sweep_prints_csv_and_skips() {
         .len();
     let expected = [
         pare::CSV_HEADER.to_string(),
-        format!("\"a, \"\"x\"\".png\",120,80,{bytes},60,40,50,{q50}"),
-        format!("\"a, \"\"x\"\".png\",120,80,{bytes},60,40,90,{q90}"),
+        format!("{},120,80,{bytes},60,40,50,{q50}", ODD_NAME.1),
+        format!("{},120,80,{bytes},60,40,90,{q90}", ODD_NAME.1),
         format!("b.png,120,80,{bytes},60,40,50,{q50}"),
         format!("b.png,120,80,{bytes},60,40,90,{q90}"),
     ];
@@ -138,7 +145,10 @@ fn sweep_prints_csv_and_skips() {
     assert_eq!(skips.len(), 3, "{stderr}");
     assert_eq!(
         skips[0],
-        "skip a, \"x\".png: width 200 is larger than the original width 120"
+        format!(
+            "skip {}: width 200 is larger than the original width 120",
+            ODD_NAME.0
+        )
     );
     assert_eq!(
         skips[1],

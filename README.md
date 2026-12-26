@@ -6,8 +6,70 @@
 
 **PARE: Performance-Aware Resource Economizer**
 
-pare will be a Rust library and command-line tool. It will measure how
-compressing input images changes a model's results.
+pare is a Rust command-line tool and library. It measures how
+compressing input images (smaller width, lower JPEG quality) changes what
+an object detector finds, and finds the cheapest setting that keeps the
+detector's results within a limit you set.
+
+The crate is called `pare-image`; it installs the commands `pare` and,
+with the `detect` feature, `pare-yolox`.
+
+## Install
+
+1. **From crates.io** (needs Rust 1.88 or newer):
+
+   ```sh
+   cargo install pare-image                     # pare only
+   cargo install pare-image --features detect   # pare and pare-yolox (Linux only; Rust 1.92, C compiler)
+   ```
+
+2. **Prebuilt binaries:** download the archive for your platform from the
+   GitHub release page (`https://github.com/kreasol/pare/releases`), unpack
+   it, and put `pare` (and `pare-yolox`) on your `PATH`.
+
+3. **From source:**
+
+   ```sh
+   git clone https://github.com/kreasol/pare
+   cd pare
+   cargo build --release                   # target/release/pare
+   cargo build --release --features detect # also target/release/pare-yolox (Linux only)
+   ```
+
+## Supported platforms
+
+| Platform | `pare` | `pare-yolox` (feature `detect`) |
+|---|---|---|
+| Linux x86_64 | yes | yes |
+| Linux aarch64 | yes | yes |
+| Windows x86_64 | yes | not supported yet |
+| macOS aarch64 (Apple silicon) | yes | not supported yet |
+
+The `detect` feature is not supported on Windows and macOS yet: the ONNX
+Runtime version pare uses has no CPU-only prebuilt build there. On those
+platforms, use `pare` with `--external` and an adapter (see "Use your own
+detector"). Only Linux x86_64 is tested with real models; the other
+platforms run the test suite in CI, including the external-detector tests
+with a fake detector.
+
+## Limitations
+
+- **Box detectors only:** no masks, keypoints, tracking or
+  classification-only models.
+- **An adapter is needed** for any detector other than YOLOX: a small
+  program that speaks pare's protocol (see "Use your own detector").
+- **JPEG output only.**
+- **The output can be bigger than the input.** Encoding an already
+  compressed JPEG at a high quality can give a larger file (one test image
+  grew to 170% at quality 90).
+- **`sweep` and `tune` treat widths larger than the image differently:**
+  `sweep` skips such a setting for that image, `tune` encodes the image at
+  its own width.
+- **Drop is measured against the detector's own output** on the original
+  image, not against ground truth. A low drop means "the detector finds
+  the same things", not "the detector is right".
+- **With PNG input, savings are against the PNG file size,** which is
+  usually much larger than a JPEG of the same image.
 
 ## Status
 
@@ -396,4 +458,6 @@ cargo test --features detect
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE). The release archives also contain
+`THIRD-PARTY-LICENSES.txt` with the licenses of the Rust crates built into
+the binaries and of ONNX Runtime (MIT, in `pare-yolox`).

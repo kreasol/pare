@@ -1,9 +1,26 @@
 [package]
-name = "pare"
+name = "pare-image"
 version = "0.1.0"
 edition = "2024"
-description = "Measure how compressing input images changes a model's results"
+# The default build needs Rust 1.88 (image 0.25); the "detect" feature
+# needs Rust 1.92 (ort).
+rust-version = "1.88"
+description = "Measure how compressing input images changes an object detector's results, and find the cheapest setting"
 license = "Apache-2.0"
+repository = "https://github.com/kreasol/pare"
+readme = "README.md"
+keywords = ["image", "jpeg", "compression", "object-detection", "cli"]
+categories = ["multimedia::images", "command-line-utilities"]
+# Only these files go into the crate package.
+include = ["src/**", "examples/**", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[lib]
+name = "pare"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pare"
+path = "src/main.rs"
 
 [[bin]]
 name = "pare-yolox"
@@ -12,8 +29,8 @@ path = "src/bin/pare-yolox.rs"
 required-features = ["detect"]
 
 [features]
-# Object detection with ONNX Runtime. Off by default: the first build with
-# this feature downloads ONNX Runtime (about 10 MB).
+# Builds pare-yolox (ONNX Runtime). Off by default: the first build with
+# this feature downloads ONNX Runtime (about 10 MB). Linux only for now.
 detect = ["dep:ort"]
 
 [dependencies]
