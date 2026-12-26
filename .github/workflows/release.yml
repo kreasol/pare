@@ -1,0 +1,85 @@
+name: Release
+
+# Runs when a version tag (v0.1.0, ...) is pushed. Builds the binaries and
+# puts them on a DRAFT GitHub release; the maintainer publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            yolox: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            yolox: true
+          # ONNX Runtime has no CPU-only prebuilt for these two targets in
+          # the ort version pare uses, so they ship pare alone.
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            yolox: false
+          - target: aarch64-apple-darwin
+            os: macos-14
+            yolox: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build pare (default features, no ONNX Runtime)
+        shell: bash
+        run: |
+          cargo build --release --locked
+          name="pare-image-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir "$name"
+          if [ "$RUNNER_OS" = Windows ]; then cp target/release/pare.exe "$name/"; else cp target/release/pare "$name/"; fi
+      - name: Build pare-yolox (detect feature)
+        if: matrix.yolox
+        shell: bash
+        run: |
+          cargo build --release --locked --features detect --bin pare-yolox
+          cp target/release/pare-yolox "pare-image-${GITHUB_REF_NAME}-${{ matrix.target }}/"
+      - name: Package
+        shell: bash
+        run: |
+          name="pare-image-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          cp README.md LICENSE CHANGELOG.md THIRD-PARTY-LICENSES.txt "$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$name.zip" "$name"
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            pare-image-*.tar.gz
+            pare-image-*.zip
+          if-no-files-found: error
+
+  draft:
+    name: draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* --draft \
+            --title "pare-image $GITHUB_REF_NAME" --notes-file CHANGELOG.md

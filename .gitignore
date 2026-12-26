@@ -1,1 +1,3 @@
 /target
+# Model files are never committed.
+*.onnx
