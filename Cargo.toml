@@ -1,0 +1,6 @@
+[package]
+name = "pare"
+version = "0.1.0"
+edition = "2024"
+description = "Measure how compressing input images changes a model's results"
+license = "Apache-2.0"
