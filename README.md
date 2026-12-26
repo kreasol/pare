@@ -11,7 +11,8 @@ compressing input images changes a model's results.
 
 pare can resize one image and encode it as JPEG. It prints the size of
 the result in bytes. It can also sweep a folder of images over many
-widths and qualities, and run an object detector on one image.
+widths and qualities, run an object detector on one image, and find the
+cheapest compression setting that keeps the detector's results.
 
 ```sh
 pare <image> <width> <quality>
@@ -144,6 +145,69 @@ Known limits:
 - An image file named `detect` cannot be used with the single-image
   command: `pare detect 640 80` is read as the detect command. Use
   `./detect`.
+
+### Find the cheapest setting
+
+```sh
+pare tune <folder> <model.onnx> <widths> <qualities> <max_drop>
+```
+
+Needs the `detect` feature (see above). For every image in the folder,
+pare first detects objects on the original: that is the reference. Then,
+for every width and JPEG quality, it compresses each image, decodes the
+JPEG, detects again and matches the result against the reference (same
+class, IoU >= 0.5). It adds up TP, FP and FN over all images and
+computes F1 and drop = 1 - F1. It picks the setting with the smallest
+total bytes whose drop is at most `max_drop` (a number from 0 to 1).
+
+- stdout: CSV, one row per setting:
+  `width,quality,images_capped,total_bytes,tp,fp,fn,f1,drop`.
+- stderr: skipped files, a self-check, and the chosen setting, or
+  `chosen: none` if no setting is good enough.
+- The model is loaded once.
+- A width larger than an image is capped to the image width
+  (`images_capped` counts this), so every setting uses the same images.
+- Self-check: before the settings, pare detects on the originals a
+  second time. This must give F1 = 1, or pare stops with an error.
+
+Use case: decide how much to shrink camera images before sending them to
+a detector, when you can accept a small change in what it finds.
+
+Example (real run on the 12 COCO images of the smoke test above, with
+`yolox_tiny.onnx`, release build, AMD Ryzen 5 6600H, about 12 s):
+
+```text
+$ pare tune images yolox_tiny.onnx 640,416,320,256,208,160,128 90,75,50,30,10 0.05
+width,quality,images_capped,total_bytes,tp,fp,fn,f1,drop
+128,10,0,17495,0,0,47,0.0000,1.0000
+...
+416,90,0,520470,43,3,4,0.9247,0.0753
+640,10,3,170186,29,9,18,0.6824,0.3176
+640,30,3,310775,43,8,4,0.8776,0.1224
+640,50,3,424849,42,3,5,0.9130,0.0870
+640,75,3,632393,45,4,2,0.9375,0.0625
+640,90,3,1170804,45,2,2,0.9574,0.0426
+(stderr)
+images: 12, original total bytes: 1751111, reference objects: 47
+self-check: original vs original f1 1.000
+chosen: width 640, quality 90, total_bytes 1170804, f1 0.9574, drop 0.0426
+```
+
+With `max_drop` 0.10 the same run chooses width 640, quality 50:
+424,849 bytes (24% of the original files), F1 0.913.
+
+Known limits:
+
+- **Overfitting:** the setting is chosen and judged on the same images.
+  It fits these images. Check it on other images that were not used for
+  tuning before you trust it.
+- The reference is the detector's own output on the originals, not the
+  truth. F1 here means agreement with the original result, not accuracy.
+- Objects with a score near 0.3 can appear or disappear after small
+  changes. With few images this makes F1 jump.
+- "Width" is the width, not the longest side, so portrait images are
+  scaled less than landscape images.
+- Only the `detect` build, CPU only.
 
 Test images used in the examples:
 
