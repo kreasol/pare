@@ -2,7 +2,7 @@
 //! so they need no model file and no ONNX Runtime.
 
 use pare::detect::Detection;
-use pare::tune::{Score, SettingResult, capped_width, choose, scale, score};
+use pare::tune::{ImageResult, Score, SettingResult, add_up, capped_width, choose, scale, score};
 
 fn det(class: &'static str, score: f32, x: f32, y: f32, width: f32, height: f32) -> Detection {
     Detection {
@@ -260,4 +260,52 @@ fn csv_line() {
     };
 
     assert_eq!(row.to_csv(), "320,50,2,123456,3,1,2,0.6667,0.3333");
+}
+
+fn image_result(image: &str, bytes: u64, tp: usize, fp: usize, fn_: usize) -> ImageResult {
+    ImageResult {
+        image: image.to_string(),
+        width: 320,
+        quality: 50,
+        bytes,
+        score: Score { tp, fp, fn_ },
+    }
+}
+
+#[test]
+fn image_csv_line_quotes_the_name() {
+    assert_eq!(
+        image_result("a.jpg", 1234, 3, 1, 2).to_csv(),
+        "a.jpg,320,50,1234,3,1,2"
+    );
+    assert_eq!(
+        image_result("x, \"y\".jpg", 1, 0, 0, 0).to_csv(),
+        "\"x, \"\"y\"\".jpg\",320,50,1,0,0,0"
+    );
+}
+
+#[test]
+fn per_image_results_add_up_to_the_setting() {
+    let per_image = vec![
+        image_result("a.jpg", 1000, 3, 1, 0),
+        image_result("b.jpg", 2500, 0, 2, 4),
+        image_result("c.jpg", 500, 1, 0, 0),
+    ];
+
+    let total = add_up(320, 50, 1, &per_image);
+
+    assert_eq!(
+        total,
+        SettingResult {
+            width: 320,
+            quality: 50,
+            images_capped: 1,
+            total_bytes: 4000,
+            score: Score {
+                tp: 4,
+                fp: 3,
+                fn_: 4
+            },
+        }
+    );
 }

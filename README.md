@@ -196,6 +196,24 @@ chosen: width 640, quality 90, total_bytes 1170804, f1 0.9574, drop 0.0426
 With `max_drop` 0.10 the same run chooses width 640, quality 50:
 424,849 bytes (24% of the original files), F1 0.913.
 
+Add `--per-image <file.csv>` at the end to also write one row per image
+and setting to a file. The normal output does not change.
+
+```text
+$ pare tune images yolox_tiny.onnx 640,416,320,256,208,160,128 90,75,50,30,10 0.05 --per-image per_image.csv
+$ grep -E '^(image|000000001993.jpg,640,(50|90)),' per_image.csv
+image,width,quality,bytes,tp,fp,fn
+000000001993.jpg,640,50,33608,3,0,0
+000000001993.jpg,640,90,103964,3,0,0
+```
+
+- Rows are sorted by image, then width, then quality.
+- `width` is the width of the setting, also when the image was narrower
+  and kept its own width.
+- `tp + fn` is the number of reference objects in that image.
+- The rows of one setting add up to that setting's row in the normal
+  output.
+
 Known limits:
 
 - **Overfitting:** the setting is chosen and judged on the same images.

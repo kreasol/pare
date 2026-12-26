@@ -6,6 +6,7 @@
 //! reference. The parts here that do not need ONNX Runtime are always
 //! built and tested.
 
+use crate::csv_field;
 use crate::detect::Detection;
 
 /// A detection matches a reference object of the same class if their IoU
@@ -169,6 +170,61 @@ pub fn choose(results: &[SettingResult], max_drop: f64) -> Option<&SettingResult
         })
 }
 
+/// The header line of the CSV that [`ImageResult::to_csv`] writes.
+pub const IMAGE_CSV_HEADER: &str = "image,width,quality,bytes,tp,fp,fn";
+
+/// The result of one setting on one image.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageResult {
+    /// File name, without the folder.
+    pub image: String,
+    /// The width of the setting. The image may have kept a smaller width
+    /// if it is narrower (see [`capped_width`]).
+    pub width: u32,
+    pub quality: u8,
+    /// Size of the JPEG in bytes.
+    pub bytes: u64,
+    pub score: Score,
+}
+
+impl ImageResult {
+    /// One CSV line in the column order of [`IMAGE_CSV_HEADER`].
+    pub fn to_csv(&self) -> String {
+        format!(
+            "{},{},{},{},{},{},{}",
+            csv_field(&self.image),
+            self.width,
+            self.quality,
+            self.bytes,
+            self.score.tp,
+            self.score.fp,
+            self.score.fn_
+        )
+    }
+}
+
+/// Adds up the per-image results of one setting into one
+/// [`SettingResult`]: bytes, TP, FP and FN are summed.
+pub fn add_up(
+    width: u32,
+    quality: u8,
+    images_capped: usize,
+    per_image: &[ImageResult],
+) -> SettingResult {
+    let mut result = SettingResult {
+        width,
+        quality,
+        images_capped,
+        total_bytes: 0,
+        score: Score::default(),
+    };
+    for image in per_image {
+        result.total_bytes += image.bytes;
+        result.score.add(image.score);
+    }
+    result
+}
+
 #[cfg(feature = "detect")]
 pub use with_model::{Tune, tune};
 
@@ -179,7 +235,7 @@ mod with_model {
 
     use image::{DynamicImage, ImageFormat};
 
-    use super::{Score, SettingResult, capped_width, scale, score};
+    use super::{ImageResult, Score, SettingResult, add_up, capped_width, scale, score};
     use crate::detect::{Detection, Detector};
     use crate::{Error, Skip, check_lists, compress, list_files};
 
@@ -200,9 +256,13 @@ mod with_model {
         pub reference_objects: usize,
         /// Sum of the original file sizes in bytes.
         pub original_bytes: u64,
+        /// One result per image and setting, sorted by image, then width,
+        /// then quality.
+        pub per_image: Vec<ImageResult>,
     }
 
     struct Image {
+        file: String,
         img: DynamicImage,
         reference: Vec<Detection>,
     }
@@ -240,7 +300,11 @@ mod with_model {
                 Ok((bytes, img)) => {
                     original_bytes += bytes;
                     let reference = detector.detect(&img)?;
-                    images.push(Image { img, reference });
+                    images.push(Image {
+                        file,
+                        img,
+                        reference,
+                    });
                 }
                 Err(reason) => skipped.push(Skip { file, reason }),
             }
@@ -260,34 +324,41 @@ mod with_model {
         }
 
         let mut rows = Vec::new();
+        let mut per_image = Vec::new();
         for &width in &widths {
             for &quality in &qualities {
-                let mut result = SettingResult {
-                    width,
-                    quality,
-                    images_capped: 0,
-                    total_bytes: 0,
-                    score: Score::default(),
-                };
+                let mut images_capped = 0;
+                let mut setting = Vec::new();
                 for image in &images {
                     let (image_width, capped) = capped_width(width, image.img.width());
                     if capped {
-                        result.images_capped += 1;
+                        images_capped += 1;
                     }
                     let out = compress(&image.img, image_width, quality)?;
-                    result.total_bytes += out.jpeg.len() as u64;
                     let small = image::load_from_memory_with_format(&out.jpeg, ImageFormat::Jpeg)
                         .map_err(Error::Image)?;
                     let found = detector.detect(&small)?;
                     let sx = image.img.width() as f32 / out.width as f32;
                     let sy = image.img.height() as f32 / out.height as f32;
-                    result
-                        .score
-                        .add(score(&image.reference, &scale(&found, sx, sy)));
+                    setting.push(ImageResult {
+                        image: image.file.clone(),
+                        width,
+                        quality,
+                        bytes: out.jpeg.len() as u64,
+                        score: score(&image.reference, &scale(&found, sx, sy)),
+                    });
                 }
-                rows.push(result);
+                rows.push(add_up(width, quality, images_capped, &setting));
+                per_image.extend(setting);
             }
         }
+        // Sorted by image, then width, then quality, as documented.
+        per_image.sort_by(|a, b| {
+            a.image
+                .cmp(&b.image)
+                .then(a.width.cmp(&b.width))
+                .then(a.quality.cmp(&b.quality))
+        });
 
         Ok(Tune {
             rows,
@@ -296,6 +367,7 @@ mod with_model {
             images: images.len(),
             reference_objects: images.iter().map(|i| i.reference.len()).sum(),
             original_bytes,
+            per_image,
         })
     }
 }

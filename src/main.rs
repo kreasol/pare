@@ -1,4 +1,8 @@
 use std::env;
+#[cfg(feature = "detect")]
+use std::fs::File;
+#[cfg(feature = "detect")]
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -6,7 +10,7 @@ use std::str::FromStr;
 const USAGE: &str = "usage: pare <image> <width> <quality>
        pare sweep <folder> <widths> <qualities>
        pare detect <image> <model.onnx>
-       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop>";
+       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop> [--per-image <file.csv>]";
 
 fn main() -> ExitCode {
     match run() {
@@ -26,7 +30,19 @@ fn run() -> Result<(), String> {
         }
         [command, image, model] if command == "detect" => run_detect(image, model),
         [command, folder, model, widths, qualities, max_drop] if command == "tune" => {
-            run_tune(folder, model, widths, qualities, max_drop)
+            run_tune(folder, model, widths, qualities, max_drop, None)
+        }
+        [
+            command,
+            folder,
+            model,
+            widths,
+            qualities,
+            max_drop,
+            flag,
+            per_image,
+        ] if command == "tune" && flag == "--per-image" => {
+            run_tune(folder, model, widths, qualities, max_drop, Some(per_image))
         }
         [path, width, quality] => run_single(path, width, quality),
         _ => Err(USAGE.to_string()),
@@ -112,6 +128,7 @@ fn run_tune(
     widths: &str,
     qualities: &str,
     max_drop: &str,
+    per_image: Option<&str>,
 ) -> Result<(), String> {
     let widths: Vec<u32> = parse_list(widths, "width")?;
     let qualities: Vec<u8> = parse_list(qualities, "quality")?;
@@ -120,6 +137,16 @@ fn run_tune(
         .ok()
         .filter(|value| (0.0..=1.0).contains(value))
         .ok_or_else(|| format!("max_drop {max_drop:?} is not a number from 0 to 1\n{USAGE}"))?;
+
+    // Create the per-image file first, so a bad path fails before the
+    // slow part.
+    let mut per_image_file = match per_image {
+        Some(path) => Some((
+            path,
+            File::create(path).map_err(|err| format!("could not write {path}: {err}"))?,
+        )),
+        None => None,
+    };
 
     let mut detector = pare::detect::Detector::new(Path::new(model))
         .map_err(|err| format!("could not load model {model}: {err}"))?;
@@ -145,6 +172,15 @@ fn run_tune(
     println!("{}", pare::tune::TUNE_CSV_HEADER);
     for row in &tune.rows {
         println!("{}", row.to_csv());
+    }
+    if let Some((path, file)) = &mut per_image_file {
+        let mut text = format!("{}\n", pare::tune::IMAGE_CSV_HEADER);
+        for row in &tune.per_image {
+            text.push_str(&row.to_csv());
+            text.push('\n');
+        }
+        file.write_all(text.as_bytes())
+            .map_err(|err| format!("could not write {path}: {err}"))?;
     }
     match pare::tune::choose(&tune.rows, max_drop) {
         Some(row) => eprintln!(
@@ -181,6 +217,7 @@ fn run_tune(
     _widths: &str,
     _qualities: &str,
     _max_drop: &str,
+    _per_image: Option<&str>,
 ) -> Result<(), String> {
     run_detect("", "")
 }

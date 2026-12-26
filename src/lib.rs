@@ -315,7 +315,7 @@ fn sorted_unique<T: Ord + Copy>(list: &[T]) -> Vec<T> {
 
 /// Quotes a CSV field if it contains a comma, a quote or a line break.
 /// Quotes inside the field are doubled (RFC 4180).
-fn csv_field(text: &str) -> String {
+pub(crate) fn csv_field(text: &str) -> String {
     if text.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", text.replace('"', "\"\""))
     } else {

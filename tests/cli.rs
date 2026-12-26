@@ -47,7 +47,7 @@ fn missing_arguments_print_usage() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert_eq!(
         stderr,
-        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop>\n"
+        "error: usage: pare <image> <width> <quality>\n       pare sweep <folder> <widths> <qualities>\n       pare detect <image> <model.onnx>\n       pare tune <folder> <model.onnx> <widths> <qualities> <max_drop> [--per-image <file.csv>]\n"
     );
 }
 
@@ -271,6 +271,62 @@ fn tune_missing_model_is_an_error() {
     let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
     assert!(
         stderr.starts_with("error: could not load model does-not-exist.onnx: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn tune_per_image_without_path_or_with_unknown_flag_prints_usage() {
+    let dir = empty_dir("cli_tune_flag_usage");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+
+    let cases: [&[&str]; 2] = [
+        &[
+            "tune",
+            dir_arg,
+            "m.onnx",
+            "320",
+            "50",
+            "0.05",
+            "--per-image",
+        ],
+        &[
+            "tune", dir_arg, "m.onnx", "320", "50", "0.05", "--other", "x.csv",
+        ],
+    ];
+    for args in cases {
+        let output = run(args);
+
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+        assert!(stderr.starts_with("error: usage: "), "{args:?}: {stderr}");
+    }
+}
+
+#[cfg(feature = "detect")]
+#[test]
+fn tune_unwritable_per_image_file_is_an_error() {
+    let dir = empty_dir("cli_tune_unwritable");
+    let dir_arg = dir.to_str().expect("path is not UTF-8");
+    let bad = dir.join("no-such-folder").join("out.csv");
+    let bad = bad.to_str().expect("path is not UTF-8");
+
+    // The file is created before the model is loaded, so no model is needed.
+    let output = run(&[
+        "tune",
+        dir_arg,
+        "m.onnx",
+        "320",
+        "50",
+        "0.05",
+        "--per-image",
+        bad,
+    ]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("output is not UTF-8");
+    assert!(
+        stderr.starts_with(&format!("error: could not write {bad}: ")),
         "{stderr}"
     );
 }
